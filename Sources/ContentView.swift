@@ -4,6 +4,7 @@ import SwiftUI
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var manager = BrowserManager()
+    @StateObject private var lockManager = AppLockManager()
     @State private var isShowingShieldSheet = false
     @State private var isShowingTabsSheet = false
 
@@ -39,11 +40,37 @@ struct ContentView: View {
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
+
+            if lockManager.isPrivacyCoverVisible && !lockManager.isLocked {
+                ZStack {
+                    ShieldTheme.bgDark.ignoresSafeArea()
+                    VStack(spacing: 14) {
+                        Image(systemName: "lock.shield.fill")
+                            .font(.system(size: 52, weight: .bold))
+                            .foregroundColor(ShieldTheme.emerald)
+                        Text("Shield Browser")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundColor(.white)
+                    }
+                }
+                .transition(.opacity)
+            }
+
+            if lockManager.isLocked {
+                LockScreenView(
+                    mode: .unlock,
+                    lockManager: lockManager,
+                    onWipeData: { manager.nukeAllData() },
+                    onDismiss: {}
+                )
+                .transition(.opacity)
+            }
         }
         .animation(.easeOut(duration: 0.22), value: manager.statusToast)
+        .animation(.easeOut(duration: 0.2), value: lockManager.isLocked)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $isShowingShieldSheet) {
-            ShieldControlSheet(manager: manager)
+            ShieldControlSheet(manager: manager, lockManager: lockManager)
         }
         .sheet(isPresented: $isShowingTabsSheet) {
             TabSwitcherSheet(manager: manager)
@@ -52,8 +79,20 @@ struct ContentView: View {
             manager.refreshVPNStatus()
         }
         .onChange(of: scenePhase) { newPhase in
-            if newPhase == .active {
+            switch newPhase {
+            case .active:
                 manager.refreshVPNStatus()
+                lockManager.handleSceneActive()
+            case .inactive:
+                lockManager.handleSceneInactive()
+            case .background:
+                if lockManager.isPasscodeEnabled {
+                    isShowingShieldSheet = false
+                    isShowingTabsSheet = false
+                }
+                lockManager.handleSceneBackground()
+            @unknown default:
+                break
             }
         }
     }
@@ -70,7 +109,6 @@ private struct ActiveTabWorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Thin emerald progress bar at top
             if !tab.isHomePage && tab.isLoading && tab.estimatedProgress < 1.0 {
                 GeometryReader { geo in
                     LinearGradient(
@@ -84,7 +122,6 @@ private struct ActiveTabWorkspaceView: View {
                 .frame(height: 2.5)
             }
 
-            // Main content area
             ZStack {
                 if tab.isHomePage {
                     HomePageView(
@@ -108,7 +145,6 @@ private struct ActiveTabWorkspaceView: View {
             Divider()
                 .background(Color.white.opacity(0.1))
 
-            // Compact bottom Safari-style bar
             VStack(spacing: 6) {
                 addressBar
                 actionToolbar
