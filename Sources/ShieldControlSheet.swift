@@ -3,7 +3,9 @@ import SwiftUI
 struct ShieldControlSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var manager: BrowserManager
+    @ObservedObject var lockManager: AppLockManager
 
+    @State private var passcodeMode: PasscodeFlowMode?
     @State private var proxyEnabled: Bool = false
     @State private var proxyProtocol: ProxyProtocolType = .socks5
     @State private var proxyHost: String = ""
@@ -19,7 +21,6 @@ struct ShieldControlSheet: View {
     var body: some View {
         NavigationView {
             Form {
-                // Section 1: 1.1.1.1 WARP & System VPN
                 Section(
                     header: Text("VPN hệ thống & 1.1.1.1 WARP"),
                     footer: Text("Mẹo 1 chạm: Trong app Phím tắt (Shortcuts) trên iPhone, tạo 1 phím tắt tên \"WARP\" chọn hành động bật/tắt 1.1.1.1 WARP để nút \"Chạy Shortcut WARP\" bật VPN ngay lập tức.")
@@ -62,7 +63,6 @@ struct ShieldControlSheet: View {
                     }
                 }
 
-                // Section 2: Built-in In-App Proxy (iOS 17+)
                 Section(
                     header: Text("Proxy tích hợp trong app (iOS 17+)"),
                     footer: Text(supportsInAppProxy
@@ -119,7 +119,6 @@ struct ShieldControlSheet: View {
                     }
                 }
 
-                // Section 3: Privacy & AdBlocker
                 Section(header: Text("Chặn quảng cáo & Quyền riêng tư")) {
                     Toggle("Chặn quảng cáo & Pop-up (WebKit)", isOn: Binding(
                         get: { manager.adBlockEnabled },
@@ -158,7 +157,60 @@ struct ShieldControlSheet: View {
                     }
                 }
 
-                // Section 4: Erase Data
+                Section(
+                    header: Text("Khóa ứng dụng (Mật khẩu & Face ID)"),
+                    footer: Text("Khi bật khóa, ứng dụng tự ẩn màn hình khi chuyển sang đa nhiệm và yêu cầu mật khẩu 4 số hoặc Face ID mỗi lần mở lại.")
+                ) {
+                    HStack {
+                        Image(systemName: lockManager.isPasscodeEnabled ? "lock.shield.fill" : "lock.open.fill")
+                            .foregroundColor(lockManager.isPasscodeEnabled ? ShieldTheme.emerald : .secondary)
+                        Text(lockManager.isPasscodeEnabled ? "Khóa mật khẩu: Đang BẬT" : "Khóa mật khẩu: Chưa bật")
+                            .fontWeight(.semibold)
+                    }
+
+                    if !lockManager.isPasscodeEnabled {
+                        Button {
+                            passcodeMode = .setup
+                        } label: {
+                            Label("Đặt mật khẩu 4 số cho app", systemImage: "key.fill")
+                        }
+                    } else {
+                        Button {
+                            passcodeMode = .change
+                        } label: {
+                            Label("Đổi mật khẩu 4 số", systemImage: "arrow.triangle.2.circlepath")
+                        }
+
+                        if let bioName = lockManager.biometricLabel {
+                            Toggle("Mở khóa bằng \(bioName)", isOn: Binding(
+                                get: { lockManager.isBiometricEnabled },
+                                set: { lockManager.setBiometricEnabled($0) }
+                            ))
+                        }
+
+                        Toggle("Tự xóa tab & cache nếu nhập sai 5 lần", isOn: Binding(
+                            get: { lockManager.wipeOnFiveFailures },
+                            set: { lockManager.setWipeOnFiveFailures($0) }
+                        ))
+
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                lockManager.isLocked = true
+                                lockManager.isPrivacyCoverVisible = true
+                            }
+                        } label: {
+                            Label("Khóa ứng dụng ngay (Test nhanh)", systemImage: "lock.fill")
+                        }
+
+                        Button(role: .destructive) {
+                            passcodeMode = .disable
+                        } label: {
+                            Label("Tắt khóa mật khẩu", systemImage: "lock.slash.fill")
+                        }
+                    }
+                }
+
                 Section {
                     Button(role: .destructive) {
                         manager.nukeAllData()
@@ -174,6 +226,21 @@ struct ShieldControlSheet: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Xong") { dismiss() }
                 }
+            }
+            .sheet(item: $passcodeMode) { mode in
+                LockScreenView(
+                    mode: mode,
+                    lockManager: lockManager,
+                    onWipeData: { manager.nukeAllData() },
+                    onDismiss: {
+                        passcodeMode = nil
+                        if mode == .setup && lockManager.isPasscodeEnabled {
+                            manager.showToast("Đã bật khóa mật khẩu 4 số!")
+                        } else if mode == .disable && !lockManager.isPasscodeEnabled {
+                            manager.showToast("Đã tắt khóa mật khẩu.")
+                        }
+                    }
+                )
             }
             .onAppear {
                 manager.refreshVPNStatus()
