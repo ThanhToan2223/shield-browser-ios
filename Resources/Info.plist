@@ -37,6 +37,8 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Shield Browser cần quyền Camera khi trang web yêu cầu quét mã hoặc chụp ảnh.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Shield Browser sử dụng Face ID để mở khóa ứng dụng nhanh chóng và bảo mật.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Shield Browser cần quyền Thư viện ảnh khi bạn tải ảnh lên trang web.</string>
 	<key>UIApplicationSceneManifest</key>
