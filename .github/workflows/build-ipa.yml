@@ -1,0 +1,192 @@
+name: Build Shield Browser iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-15-intel
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Generate Shield Browser AppIcon (1024x1024 opaque RGB)
+        run: |
+          mkdir -p Resources/Assets.xcassets/AppIcon.appiconset
+          if [ -f "Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" ]; then
+            echo "Using existing AppIcon.png"
+            exit 0
+          fi
+
+          cat <<'SWIFT' > /tmp/gen_shield_icon.swift
+          import CoreGraphics
+          import Foundation
+          import ImageIO
+
+          let size = 1024
+          let cs = CGColorSpaceCreateDeviceRGB()
+          guard let ctx = CGContext(
+              data: nil,
+              width: size,
+              height: size,
+              bitsPerComponent: 8,
+              bytesPerRow: 0,
+              space: cs,
+              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+          ) else {
+              fputs("Failed to create CGContext\n", stderr)
+              exit(1)
+          }
+
+          let rect = CGRect(x: 0, y: 0, width: size, height: size)
+
+          // Deep obsidian-navy background gradient
+          let bgColors = [
+              CGColor(red: 9.0/255.0, green: 13.0/255.0, blue: 26.0/255.0, alpha: 1.0),
+              CGColor(red: 15.0/255.0, green: 28.0/255.0, blue: 48.0/255.0, alpha: 1.0)
+          ] as CFArray
+          if let bgGrad = CGGradient(colorsSpace: cs, colors: bgColors, locations: [0.0, 1.0]) {
+              ctx.drawLinearGradient(bgGrad, start: CGPoint(x: 0, y: 1024), end: CGPoint(x: 1024, y: 0), options: [])
+          }
+
+          // Subtle emerald radial glow behind shield
+          let glowColors = [
+              CGColor(red: 16.0/255.0, green: 185.0/255.0, blue: 129.0/255.0, alpha: 0.36),
+              CGColor(red: 16.0/255.0, green: 185.0/255.0, blue: 129.0/255.0, alpha: 0.0)
+          ] as CFArray
+          if let glow = CGGradient(colorsSpace: cs, colors: glowColors, locations: [0.0, 1.0]) {
+              ctx.drawRadialGradient(
+                  glow,
+                  startCenter: CGPoint(x: 512, y: 512),
+                  startRadius: 20,
+                  endCenter: CGPoint(x: 512, y: 512),
+                  endRadius: 440,
+                  options: []
+              )
+          }
+
+          // Shield silhouette (CoreGraphics origin is bottom-left)
+          let shield = CGMutablePath()
+          shield.move(to: CGPoint(x: 512, y: 840))
+          shield.addLine(to: CGPoint(x: 780, y: 730))
+          shield.addLine(to: CGPoint(x: 780, y: 520))
+          shield.addCurve(
+              to: CGPoint(x: 512, y: 180),
+              control1: CGPoint(x: 780, y: 340),
+              control2: CGPoint(x: 645, y: 230)
+          )
+          shield.addCurve(
+              to: CGPoint(x: 244, y: 520),
+              control1: CGPoint(x: 379, y: 230),
+              control2: CGPoint(x: 244, y: 340)
+          )
+          shield.addLine(to: CGPoint(x: 244, y: 730))
+          shield.closeSubpath()
+
+          ctx.saveGState()
+          ctx.addPath(shield)
+          ctx.clip()
+          let shieldColors = [
+              CGColor(red: 16.0/255.0, green: 185.0/255.0, blue: 129.0/255.0, alpha: 1.0),
+              CGColor(red: 6.0/255.0, green: 182.0/255.0, blue: 212.0/255.0, alpha: 1.0)
+          ] as CFArray
+          if let sGrad = CGGradient(colorsSpace: cs, colors: shieldColors, locations: [0.0, 1.0]) {
+              ctx.drawLinearGradient(sGrad, start: CGPoint(x: 244, y: 840), end: CGPoint(x: 780, y: 180), options: [])
+          }
+          ctx.restoreGState()
+
+          // Crisp white globe lines inside shield
+          ctx.setStrokeColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.96)
+          ctx.setLineWidth(24.0)
+          ctx.setLineCap(.round)
+          let globeRect = CGRect(x: 372, y: 402, width: 280, height: 280)
+          ctx.strokeEllipse(in: globeRect)
+          ctx.strokeEllipse(in: CGRect(x: 442, y: 402, width: 140, height: 280))
+          ctx.move(to: CGPoint(x: 372, y: 542))
+          ctx.addLine(to: CGPoint(x: 652, y: 542))
+          ctx.strokePath()
+
+          guard let img = ctx.makeImage(),
+                let dest = CGImageDestinationCreateWithURL(
+                    URL(fileURLWithPath: "Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png") as CFURL,
+                    "public.png" as CFString,
+                    1,
+                    nil
+                ) else {
+              fputs("Failed to write AppIcon.png\n", stderr)
+              exit(1)
+          }
+          CGImageDestinationAddImage(dest, img, nil)
+          if !CGImageDestinationFinalize(dest) {
+              fputs("Failed to finalize AppIcon.png\n", stderr)
+              exit(1)
+          }
+          print("Generated 1024x1024 Shield Browser AppIcon.png")
+          SWIFT
+
+          swift /tmp/gen_shield_icon.swift
+
+      - name: Install XcodeGen
+        run: |
+          if curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" -o /tmp/xcodegen.zip; then
+            unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen_bin
+            if [ -x /tmp/xcodegen_bin/xcodegen/bin/xcodegen ]; then
+              sudo cp /tmp/xcodegen_bin/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+              sudo cp -R /tmp/xcodegen_bin/xcodegen/share /usr/local/share/ 2>/dev/null || true
+            fi
+          fi
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build unsigned iOS .app (ARM64)
+        run: |
+          xcodebuild \
+            -project ShieldBrowser.xcodeproj \
+            -scheme ShieldBrowser \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package ShieldBrowser.ipa
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/ShieldBrowser.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: Built .app bundle not found at $APP_PATH"
+            exit 1
+          fi
+
+          rm -rf build/ipa build/ShieldBrowser.ipa
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/ShieldBrowser.app
+
+          echo "Verifying Mach-O ARM64 executable:"
+          file "build/ipa/Payload/ShieldBrowser.app/ShieldBrowser"
+
+          (cd build/ipa && zip -r -q ../ShieldBrowser.ipa Payload)
+          ls -lh build/ShieldBrowser.ipa
+
+      - name: Upload ShieldBrowser.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShieldBrowser-IPA
+          path: build/ShieldBrowser.ipa
+          retention-days: 30
